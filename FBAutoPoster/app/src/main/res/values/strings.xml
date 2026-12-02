@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FB Auto Poster</string>
+    <string name="service_name">FB Auto Poster</string>
+    <string name="service_desc">Taps through the Facebook app for you to publish the posts you queued in FB Auto Poster. It only acts inside the Facebook app and only while a job you started is running.</string>
+</resources>
