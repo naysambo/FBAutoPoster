@@ -1,0 +1,92 @@
+name: Build & test APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build APK + unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move project to top level if it was uploaded inside a folder
+        run: |
+          shopt -s dotglob
+          for d in FBAutoPoster FBAutoPoster-main; do
+            if [ -d "$d" ] && [ ! -f settings.gradle ]; then mv "$d"/* . ; fi
+          done
+          ls
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build APK
+        run: gradle :app:assembleRelease --no-daemon
+      - name: Unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk FBAutoPoster.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FBAutoPoster-apk
+          path: FBAutoPoster.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/
+
+  emulator-test:
+    name: Emulator test (Android ${{ matrix.api }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 34]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move project to top level if it was uploaded inside a folder
+        run: |
+          shopt -s dotglob
+          for d in FBAutoPoster FBAutoPoster-main; do
+            if [ -d "$d" ] && [ ! -f settings.gradle ]; then mv "$d"/* . ; fi
+          done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build test APKs
+        run: gradle :fakefb:assembleDebug :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Run tests on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            adb install -r fakefb/build/outputs/apk/debug/fakefb-debug.apk
+            if [ "${{ matrix.api }}" -ge 33 ]; then adb shell pm grant com.facebook.katana android.permission.POST_NOTIFICATIONS || true; fi
+            gradle :app:connectedDebugAndroidTest --no-daemon; s=$?; adb logcat -d > logcat.txt; adb exec-out screencap -p > last-screen.png; exit $s
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-test-report-api${{ matrix.api }}
+          path: |
+            app/build/reports/androidTests/
+            logcat.txt
+            last-screen.png
